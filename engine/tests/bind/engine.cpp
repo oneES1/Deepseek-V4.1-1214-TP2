@@ -502,6 +502,22 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   });
   // tests: the last step's logit rows (a verify's: spec_round verifies inside the engine)
   m.def("spec_logits", [] { return rows_out(E->step_logits(), E->logit_rows_last()); }, nogil());
+  m.def("prefix_vote", [](const py::bytes& tag) {
+    std::string bytes = tag;
+    py::gil_scoped_release release;
+    return E->prefix_vote(bytes);
+  });
+  m.def("prefix_reserve", [](int slot, long q) { E->prefix_reserve(slot, q); }, nogil());
+  m.def("prefix_io", [](int slot, int id, long lo, long hi, py::buffer buf, bool load) {
+    auto b = buf.request(!load);
+    if (b.ndim != 1 || b.itemsize != 1 || b.strides[0] != 1) throw std::invalid_argument("expected contiguous bytes");
+    py::gil_scoped_release release;
+    return E->prefix_io(slot, id, lo, hi, static_cast<uint8_t*>(b.ptr), b.size, load);
+  });
+  m.def("prefix_history", [](int slot, const std::vector<int>& tokens, const std::vector<std::pair<int,int>>& images) {
+    E->prefix_history(slot, tokens, images);
+    g_sq.erase(slot);
+  }, nogil());
   m.def("ckpt_on", [] { return E->ckpt_on(); });
   m.def("ckpt_init", [](int n) { E->ckpt_init(n); }, nogil());
   m.def("ckpt_save", [](int s, int id) { return E->ckpt_save(s, id); }, nogil());

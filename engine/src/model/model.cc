@@ -1398,6 +1398,41 @@ const float* Engine::draft_logits(int* rows) {
 }
 
 // ---- prefix checkpoints, the KV pool --------------------------------------------------------------------------------
+// Called in command-link order, outside a step. Reuse head scratch, never the published logits.
+// Both ranks exchange exactly 32 bytes even after a local miss. All-zero means reject on either rank.
+bool Engine::prefix_vote(const std::string& tag) {
+  constexpr int n = 32;
+  char h[kWorld][n] = {}, zero[n] = {};
+  const char* p = tag.size() == n ? tag.data() : zero;
+  auto* mine = lg_half_ + c_.rank * n / 4;
+  CUDA_CHECK(cudaMemcpyAsync(mine, p, n, cudaMemcpyHostToDevice, s_));
+  comm_->all_gather_f32(mine, lg_half_, n / 4, s_);
+  CUDA_CHECK(cudaMemcpyAsync(h, lg_half_, sizeof h, cudaMemcpyDeviceToHost, s_));
+  CUDA_CHECK(cudaStreamSynchronize(s_));
+  return std::memcmp(h[0], zero, n) && !std::memcmp(h[0], h[1], n);
+}
+
+void Engine::prefix_reserve(int slot, long q) {
+  if (q < 2 || q % 2 || q >= c_.ctx || history(slot) || cache_->held(slot))
+    throw std::invalid_argument("prefix needs an empty slot");
+  cache_->reserve({slot}, {q}, s_);
+}
+
+void Engine::prefix_history(int slot, const std::vector<int>& tokens, const std::vector<std::pair<int, int>>& images) {
+  const long q = long(tokens.size());
+  if (q < 2 || q % 2 || history(slot) || q > cache_->cover(slot)) throw std::invalid_argument("prefix history size");
+  std::vector<uint8_t> live(q, 1);
+  for (auto [a, b] : images) {
+    if (a < 0 || b > q || a >= b) throw std::invalid_argument("prefix image range");
+    std::fill(live.begin() + a, live.begin() + b, 0);
+  }
+  tok_[slot] = tokens;
+  live_[slot] = std::move(live);
+  hist_[slot] = q;
+  open_[slot] = -1;
+  vslots_.clear();
+}
+
 long Engine::ckpt_restore(int s, int id) {
   const long q = cache_->ckpt_restore(s, id, history(s), s_);
   if (q < 0) return q;

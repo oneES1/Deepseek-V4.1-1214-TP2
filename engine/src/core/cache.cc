@@ -374,9 +374,10 @@ void Caches::ckpt_init(int n, cudaStream_t s) {
 }
 
 // the checkpoint's bytes ⇄ the slot's live state pages, its rings' rows below q and its pooled kinds' open rows
-void Caches::move(int slot, long q, uint8_t* ck, bool save, cudaStream_t s) {
+void Caches::move(int slot, long q, uint8_t* ck, bool save, cudaStream_t s, bool host) {
   auto cp = [&](uint8_t* c, uint8_t* live, size_t n) {
-    CUDA_CHECK(cudaMemcpyAsync(save ? c : live, save ? live : c, n, cudaMemcpyDeviceToDevice, s));
+    CUDA_CHECK(cudaMemcpyAsync(save ? c : live, save ? live : c, n,
+                               host ? (save ? cudaMemcpyDeviceToHost : cudaMemcpyHostToDevice) : cudaMemcpyDeviceToDevice, s));
   };
   size_t o = 0;
   for (auto& k : k_) {
@@ -391,6 +392,43 @@ void Caches::move(int slot, long q, uint8_t* ck, bool save, cudaStream_t s) {
         if (uint8_t* p = open_at(k, L, slot, q)) cp(ck + o, p, open_bytes(k));
     }
   }
+}
+
+// Only committed, aligned, logical rows. Never persist VMM pages, slack or allocator metadata.
+// Reject a layout we cannot pack before touching a slot. All transfers finish before the caller reuses host.
+size_t Caches::prefix_io(int sl, int id, long lo, long hi, uint8_t* host, size_t capacity, bool load, cudaStream_t s) {
+  if (!ckpt_on() || sl < 0 || sl >= S_ || lo < 0 || lo >= hi || hi > max_pos_ ||
+      hi > cover_[sl] || id < -2 || (id != -1 && lo) || (load && id >= 0))
+    throw std::invalid_argument("invalid prefix range");
+  size_t n = 0;
+  for (auto& k : k_) {
+    if (k.ring || k.state) continue;
+    if (k.page_rows || k.split != 1 || lo % k.ratio || hi % k.ratio)
+      throw std::invalid_argument("unaligned or unsupported prefix layout");
+    n += size_t((hi - lo) / k.ratio) * k.row * k.layers;
+  }
+  if (id != -1) n = ckpt_bytes(hi);
+  if (n > capacity || (load && n != capacity)) throw std::invalid_argument("prefix buffer size");
+  if (id >= 0) {
+    const auto& ck = ck_.at(id);
+    if (ck.slot != sl || ck.pos != hi || ck.id < 0) throw std::invalid_argument("expired prefix checkpoint");
+    CUDA_CHECK(cudaMemcpyAsync(host, pool_->ptr(ck.id), n, cudaMemcpyDeviceToHost, s));
+  } else if (id == -2) {
+    move(sl, hi, host, !load, s, true);
+  } else {
+    for (auto& k : k_) {
+      if (k.ring || k.state) continue;
+      const size_t bytes = size_t((hi - lo) / k.ratio) * k.row;
+      for (int l = 0; l < k.layers; ++l) {
+        auto* dev = base(k, l) + k.stride * sl + (lo / k.ratio) * k.row;
+        CUDA_CHECK(cudaMemcpyAsync(load ? dev : host, load ? host : dev, bytes,
+                                   load ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost, s));
+        host += bytes;
+      }
+    }
+  }
+  CUDA_CHECK(cudaStreamSynchronize(s));
+  return n;
 }
 
 bool Caches::ckpt_save(int slot, int id, long q, cudaStream_t s) {

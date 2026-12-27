@@ -182,6 +182,8 @@ class Caches {
   // empty slot dst (reset) continues from another slot's checkpoint in buffer id (its holder's history src_hist) → q;
   // −1: the pool has too few chunks for the copies (nothing changed)
   long ckpt_share(int dst, int id, long src_hist, cudaStream_t s);
+  // Rank-local prefix I/O. -1: positional segment; -2: live state; >=0: P146 checkpoint (read only).
+  size_t prefix_io(int slot, int id, long lo, long hi, uint8_t* host, size_t capacity, bool load, cudaStream_t s);
   void ckpt_drop(int id);
   long ckpt_pos(int id) const { return ck_.at(id).pos; }    // −1: empty
   int ckpt_slot(int id) const { return ck_.at(id).slot; }   // its holder (−1: empty)
@@ -249,7 +251,7 @@ class Caches {
   void span(const Kind& k, long q, size_t& lo, size_t& hi) const;
   void ck_free(Ck& e);  // the buffer empty, its chunks back
   void sync();
-  void move(int slot, long q, uint8_t* ck, bool save, cudaStream_t s);
+  void move(int slot, long q, uint8_t* ck, bool save, cudaStream_t s, bool host = false);
   void upload(Kind& k, cudaStream_t s);
 };
 

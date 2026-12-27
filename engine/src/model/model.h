@@ -120,6 +120,12 @@ class Engine {
   // P146 prefix checkpoints (core/cache.h: window rings copied below min(q, ring rows); CKPT_ALIGN 2 → no open
   // compressor group at q). The Engram's n-gram history (the last 3 tokens and their image flags) follows the slot's
   // token history kept on the host (restore: the slot's own; share: the holder's)
+  bool prefix_vote(const std::string& tag);
+  void prefix_reserve(int slot, long q);
+  size_t prefix_io(int slot, int id, long lo, long hi, uint8_t* buf, size_t n, bool load) {
+    return cache_->prefix_io(slot, id, lo, hi, buf, n, load, s_);
+  }
+  void prefix_history(int slot, const std::vector<int>& tokens, const std::vector<std::pair<int, int>>& images);
   bool ckpt_on() const { return cache_->ckpt_on(); }
   void ckpt_init(int n) { cache_->ckpt_init(n, s_); }
   bool ckpt_save(int slot, int id);  // (P4630: a slot left open saves nothing — false, the buffer emptied)
