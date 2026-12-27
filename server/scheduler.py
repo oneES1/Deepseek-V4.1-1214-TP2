@@ -652,10 +652,11 @@ class Scheduler:
             if dst is not None:
                 best, src = dst, best
         # A disk point maps no shared pages. Admit from zero and stage into an idle slot.
-        # Avoid a long NVMe read on a running decode's critical path.
+        # A later arrival in a burst can save several seconds of GPU work even when the first
+        # request has reached decode. Limit predicted synchronous I/O on that path.
         point = None
-        if self.ssd and not any(x.state != "prefill" for x in self.running):
-            point = self.ssd.lookup(r, n)
+        if self.ssd:
+            point = self.ssd.lookup(r, n, busy=any(x.state != "prefill" for x in self.running))
             if point:
                 n = cont = 0
                 src = k = None

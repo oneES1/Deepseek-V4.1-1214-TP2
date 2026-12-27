@@ -209,7 +209,7 @@ class Tier:
         return (r.lp is None and r.prompt0 is None and domain(r.salt) in self.local.allowed
                 and len(r.prompt) >= (1024 if getattr(r.prompt, "media", None) else SPAN))
 
-    def lookup(self, r, hot):
+    def lookup(self, r, hot, busy=False):
         if not self.enabled(r) or len(r.prompt) < hot + 256:
             return None
         db = self.local.store
@@ -219,8 +219,10 @@ class Tier:
         for q, k in reversed(keys(r.prompt, r.salt, qs).items()):
             if k in entries:
                 m = entries[k]
-                if sum(n for _, n in m["parts"]) * self.seconds_per_byte >= (q-hot)*self.seconds_per_token:
-                    break
+                cost = sum(n for _, n in m["parts"]) * self.seconds_per_byte
+                if cost >= (q-hot)*self.seconds_per_token or (busy and cost > 0.250):
+                    self.stats["cost_skips"] += 1
+                    continue
                 return {field: m[field] for field in ("domain", "key", "q", "tx")}
         self.stats["misses"] += 1
         return None

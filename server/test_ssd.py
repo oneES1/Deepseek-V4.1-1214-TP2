@@ -99,6 +99,17 @@ class CacheTest(unittest.TestCase):
         r.lp=1
         self.assertFalse(t.enabled(r))
 
+    def test_late_arrival(self):
+        r = NS(lp=None, prompt0=None, salt='private', prompt=visual())
+        key = keys(r.prompt,r.salt,[8200])[8200]
+        self.db.entries[key] = dict(self.pt,key=key,q=8200,parts=[('a', 14<<20)])
+        tier = Tier(NS(allowed={domain(r.salt)},store=self.db))
+        self.assertEqual(tier.lookup(r,0,busy=True)['q'],8200)
+        self.assertIsNone(tier.lookup(r,8192,busy=True))
+        tier.seconds_per_byte = 1/(40<<20)
+        self.assertIsNone(tier.lookup(r,0,busy=True))
+        self.assertIsNotNone(tier.lookup(r,0))
+
     def test_tp2(self):
         barrier, votes = Barrier(2, timeout=3), [None,None]
 
