@@ -45,7 +45,12 @@ def keys(prompt, salt, positions):
 
 
 def domain(salt):
-    return hashlib.sha256(salt.encode()).hexdigest() if salt else None
+    if not isinstance(salt, str) or not salt or len(salt) > 512:
+        return None
+    try:
+        return hashlib.sha256(salt.encode()).hexdigest()
+    except UnicodeError:
+        return None
 
 
 def ranges(q):
@@ -118,6 +123,11 @@ class Rank:
             return -1
         return 2 if done else 1
 
+    def cancel(self):
+        # The FIFO still owns any buffers it received. Unpin partial segments after those writes.
+        self.tx = None
+        self.tasks.append((-1, self.io.submit(self.store.abort)))
+
     def restore(self, point, slot, tokens, images):
         """A private slot until *both* ranks vote yes. The caller resets both on any rejection."""
         db, q = self.store, point["q"]
@@ -181,6 +191,7 @@ def attach(eng, rank, settings, model, table, root=Path("/work")):
     if local:
         eng.ssd_save = local.save
         eng.ssd_read = local.read
+        eng.ssd_cancel = local.cancel
     eng.ssd_local = local
 
 
@@ -190,6 +201,7 @@ class Tier:
         self.local = local
         self.stats = Counter()
         self.queue = deque()
+        self.active = None
         self.seconds_per_token = 1/2500
         self.seconds_per_byte = 1/(400 << 20)
 
@@ -234,6 +246,11 @@ class Tier:
         if not self.enabled(r):
             return
         s = r.slot
+        # A continuously loaded server may not get an idle slice for hours. Supersede stale
+        # owners as each slot finishes, keeping at most one generation per slot in memory.
+        keep = deque(job for job in self.queue if job[1] is not s and job[1].used == job[2])
+        self.stats["cancelled"] += len(self.queue) - len(keep)
+        self.queue = keep
         if r.t_first and len(r.prompt) - r.cached >= SPAN:
             self.seconds_per_token = max(1/50000, (r.t_first - r.t_place)/(len(r.prompt) - r.cached))
         positions = {q: k for k, (q, _) in s.ck.items() if q <= len(s.hist) and (k not in mid or q >= 65536)}
@@ -250,9 +267,17 @@ class Tier:
             point = dict(domain=domain(r.salt), key=key, q=q, tx=secrets.token_hex(16))
             self.queue.append([point, s, s.used, positions[q], 0])
 
+    def cancel(self, eng):
+        if self.active is not None:
+            eng.ssd_cancel()
+            self.active = None
+
     def tick(self, eng):
         point, s, generation, ck, part = job = self.queue[0]
+        if self.active is not None and self.active != point["tx"]:
+            self.cancel(eng)
         if s.req or s.used != generation or s.ck.get(ck, (None,))[0] != point["q"]:
+            self.cancel(eng)
             self.queue.popleft()
             self.stats["cancelled"] += 1
             return
@@ -260,8 +285,12 @@ class Tier:
         if status == 0:
             return
         if status == 1:
+            self.active = point["tx"]
             job[-1] += 1
             return
+        if status < 0:
+            eng.ssd_cancel()
+        self.active = None
         self.queue.popleft()
         self.stats["saved" if status == 2 else "failed"] += 1
 

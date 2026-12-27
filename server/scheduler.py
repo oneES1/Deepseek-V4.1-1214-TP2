@@ -1916,7 +1916,7 @@ class Scheduler:
                 # (a request waiting to be placed: retried within PLACE_RETRY_S — the memory watch alone would sleep
                 # kv.poll_s before the next try)
                 tmo = PLACE_RETRY_S if self.waiting else self.kv.poll_s if self.kv is not None else None
-                if block and self.ssd and self.ssd.queue and not self.waiting:
+                if block and self.ssd and (self.ssd.queue or self.ssd.active) and not self.waiting:
                     tmo = 0.001
                 if not block and self._held:  # server.prefill_gather_ms: the last pass held its read, nothing ran
                     block, tmo = True, GATHER_POLL_S
@@ -1957,8 +1957,9 @@ class Scheduler:
                 self.running.append(self.waiting.pop(0))
                 if self.ssd and self.running[-1].reuse == "via SSD":
                     self._ck_take(self.running[-1].slot)
-            if self.ssd and self.ssd.queue and not (self.waiting or self.running or self.draining):
-                if self.kv.low:
+            if self.ssd and (self.ssd.queue or self.ssd.active) and not (self.waiting or self.running or self.draining):
+                if self.kv.low or not self.ssd.queue:
+                    self.ssd.cancel(self.eng)
                     self.ssd.queue.clear()
                 else:
                     self.ssd.tick(self.eng)

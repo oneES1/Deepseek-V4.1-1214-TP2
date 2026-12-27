@@ -87,10 +87,15 @@ class CacheTest(unittest.TestCase):
         self.assertTrue(t.enabled(r))
         r.slot=NS(i=0,used=5,req=None,ck={3:(8200,2)},hist=r.prompt)
         t.schedule(r,set())
-        r.slot.used=6
+        for generation in range(6,106):
+            r.slot.used=generation
+            t.schedule(r,set())
+        self.assertEqual(len(t.queue),1)
+        self.assertIsNone(domain(chr(0xd800)))
+        r.slot.used=106
         t.tick(None)
         self.assertFalse(t.queue)
-        self.assertEqual(t.stats['cancelled'],1)
+        self.assertEqual(t.stats['cancelled'],101)
         r.lp=1
         self.assertFalse(t.enabled(r))
 
