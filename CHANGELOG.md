@@ -8,6 +8,7 @@ One line per change. The newest heading is the engine's version (shown on the se
 - Added optional Spark Attic placement for shared BF16 embeddings and 31 vision blocks, with byte-for-byte verification on each rank.
 - Enabled fractional GiB settings for the reserve and admission threshold. The defaults are unchanged.
 - [Dual-Spark deployment log](docs/spark-attic.md) covers the 4 to 5 GiB KV change, Graph budget and validation limits.
+- In one eight-stream natural-language run, a local build with a DSpark synchronization fix outside this fork reached **163.1 tok/s** in aggregate on two DGX Sparks (Attic, 5 GiB KV, shared prefix, max effort, 2,048 output tokens per stream including reasoning, decode rates measured after the first token).
 
 ## 1.0.21 — 2026-12-27
 - common: server.slots default 4 → 8 (engines that set their own keep it)
