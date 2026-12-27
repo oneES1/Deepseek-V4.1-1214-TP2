@@ -43,6 +43,7 @@
 #include "kernels/gemm/gemm.h"
 #include "kernels/lp/lp.h"
 #include "kernels/sample/sample.h"
+#include "model/attic.h"
 #include "model/layer.h"
 
 namespace PLUS_NS {
@@ -79,6 +80,7 @@ struct EngineCfg {
   // activation as FP8 — act_quant, block 32, ue8m0): kExl3PrefillF8U (cfg.extra prefill_8bit "fp8", the common key's
   // name; serve.model.toml, default "off"). Development override for one process: env DSV41_PREFILL_8BIT=fp8 | off, read each step
   bool pf_fp8 = false;
+  int attic_fd = -1;  // local fd, valid only during init
 };
 
 class Engine {
@@ -86,6 +88,7 @@ class Engine {
   static constexpr int kEngHostSets = 3;  // the Engram's host id / segment sets (see emap_ below)
   explicit Engine(const EngineCfg& c);
   ~Engine();
+  size_t attic_bytes() const { return attic_.used(); }
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
 
@@ -228,6 +231,7 @@ class Engine {
 
  private:
   EngineCfg c_;
+  AtticWeights attic_;  // outlives the graphs, drafter and vision tower
   std::unique_ptr<Weights> w_;
   std::unique_ptr<Comm> comm_;
   std::unique_ptr<PComm> pc_;
@@ -376,7 +380,7 @@ class Engine {
   void load_layer(int i);
   Exl3Lin load_exl3(const std::string& key, int in, int out);
   template <class T>
-  T* dev_upload(const std::string& name, size_t expect_bytes);
+  T* dev_upload(const std::string& name, size_t expect_bytes, AtticWeights* target = nullptr);
   void* dev_alloc(size_t bytes);
   void engram_init();
   void engram_submit(const std::vector<int>& ids, const std::vector<int>& slot, const std::vector<int>& ss);

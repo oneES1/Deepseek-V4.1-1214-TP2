@@ -96,6 +96,7 @@ py::dict init(const py::dict& cfg) {
   c.model_dir = k.model, c.table = k.table, c.rank = k.rank, c.world = k.world, c.head_ip = k.head_ip, c.port = k.port;
   c.slots = k.slots, c.ctx = k.ctx, c.max_rows = k.max_rows, c.logit_rows = k.logit_rows, c.kv_pool = k.pool;
   c.draft = k.draft;
+  c.attic_fd = num<int>(k, "attic_fd", -1, [](const std::string& v) { return std::stoi(v); });
   // cfg.extra (server/model.py init_extra): the Engram store (map file, row cache GiB, I/O queue depth, its CPU), the
   // indexer's workspace; the two shards as the container sees them (EXTRA_FILES "env": DSV41_ENGRAM_L1 / _L14)
   if (given(k.get("engram_map"))) c.engram_map = k.get("engram_map");
@@ -125,6 +126,7 @@ py::dict init(const py::dict& cfg) {
   f["engram"] = !c.engram_shard[0].empty() && !c.engram_shard[1].empty();
   // the vision tower (model/vision.h, replicated): span rows an image at most, its weights' device GiB a rank
   const Vision* v = E->vision();
+  f["attic_bytes"] = E->attic_bytes();
   f["vision"] = v != nullptr;
   f["vision_tokens"] = v ? Vision::kMaxSpan : 0;
   f["vision_gib"] = v ? double(v->weight_bytes()) / 1073741824.0 : 0.0;

@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "core/log.h"
+#include "model/attic.h"
 #include "model/patches.h"
 
 namespace PLUS_NS {
@@ -46,9 +47,26 @@ const bf16* Vision::vec(const Weights& W, const std::string& name, size_t elems)
   return static_cast<const bf16*>(d);
 }
 
+// Keep the author's exact packed layout. Only the owner copy goes through lin_free().
+Lin Vision::store(Lin L, AtticWeights* target) {
+  const size_t n = size_t(L.npad) * L.k * 2;
+  wbytes_ += n;
+  if (!target) {
+    lins_.push_back(L);
+    return L;
+  }
+  if (L.fmt != WMat::BF16 || !L.w) qlog::fail("attic", "expected a packed BF16 vision weight");
+  void* ptr = target->put(L.w, n, cudaMemcpyDeviceToDevice);
+  CUDA_CHECK(cudaFree(L.w));
+  L.w = nullptr;
+  lins_.push_back(L);  // owns any ancillary allocations, never a pointer inside the lease
+  L.w = ptr;
+  return L;
+}
+
 // <m>.weight [n][k] and <m>.bias [n] (bf16, replicated) → a Lin [n][kp]: row i = the weight's row, its bias at column k,
 // zeros to kp (the input rows carry 1.0 at k: tower.h's bias columns)
-Lin Vision::lin_bias(const Weights& W, const std::string& m, int n, int k, int kp) {
+Lin Vision::lin_bias(const Weights& W, const std::string& m, int n, int k, int kp, AtticWeights* target) {
   std::vector<int64_t> sh, bs;
   const auto w = W.slice(m + ".weight", &sh);
   const auto b = W.slice(m + ".bias", &bs);
@@ -63,19 +81,13 @@ Lin Vision::lin_bias(const Weights& W, const std::string& m, int n, int k, int k
     std::memcpy(d, wp + size_t(i) * k, size_t(k) * 2);
     d[k] = bp[i];
   }
-  Lin L = lin_make(WMat::BF16, n, kp, reinterpret_cast<const uint8_t*>(host.data()), nullptr);
-  lins_.push_back(L);
-  wbytes_ += size_t(L.npad) * L.k * 2;
-  return L;
+  return store(lin_make(WMat::BF16, n, kp, reinterpret_cast<const uint8_t*>(host.data()), nullptr), target);
 }
 
-Lin Vision::plain(const Weights& W, const std::string& name, int n, int k) {
+Lin Vision::plain(const Weights& W, const std::string& name, int n, int k, AtticWeights* target) {
   if (W.info(name).dtype != "BF16" || W.local_shape(name) != std::vector<int64_t>{n, k})
     qlog::fail("vision", "%s: shape / dtype (bf16 [%d, %d] expected, replicated)", name.c_str(), n, k);
-  Lin L = lin_upload(W, {name});
-  lins_.push_back(L);
-  wbytes_ += size_t(L.npad) * L.k * 2;
-  return L;
+  return store(lin_upload(W, {name}), target);
 }
 
 Vision::Vision(const Init& in) : s_(in.s), stage_rows_(in.stage_rows) {
@@ -87,10 +99,11 @@ Vision::Vision(const Init& in) : s_(in.s), stage_rows_(in.stage_rows) {
   for (int i = 0; i < vis::kDepth; i++) {
     const std::string p = V + "blocks." + std::to_string(i) + ".";
     Block& b = B_[i];
-    b.qkv = lin_bias(W, p + "attn.wqkv", vis::kQkv, vis::kDim, vis::kNormLd);
-    b.o = lin_bias(W, p + "attn.wo", vis::kDim, vis::kDim, vis::kNormLd);
-    b.w1 = plain(W, p + "mlp.w1.weight", vis::kGateUp, vis::kDim);
-    b.w2 = plain(W, p + "mlp.w2.weight", vis::kDim, vis::kInter);
+    auto* target = i < AtticWeights::kBlocks ? in.attic : nullptr;
+    b.qkv = lin_bias(W, p + "attn.wqkv", vis::kQkv, vis::kDim, vis::kNormLd, target);
+    b.o = lin_bias(W, p + "attn.wo", vis::kDim, vis::kDim, vis::kNormLd, target);
+    b.w1 = plain(W, p + "mlp.w1.weight", vis::kGateUp, vis::kDim, target);
+    b.w2 = plain(W, p + "mlp.w2.weight", vis::kDim, vis::kInter, target);
     b.n1 = vec(W, p + "norm1.weight", vis::kDim);
     b.n2 = vec(W, p + "norm2.weight", vis::kDim);
   }

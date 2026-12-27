@@ -444,7 +444,13 @@ class Ctl:
         ak = names.env("SERVER_API_KEY")
         key = ["-e", ak] if rank == 0 and os.environ.get(ak) else []  # value from env
         rd = ["--device", "/dev/infiniband"] if self.world > 1 else []  # (world 1: no RDMA)
-        a = ["docker", "run", "-d", "--init", "--name", name, "--label", LABEL, "--user", self.ids(rank),
+        ids = self.ids(rank)
+        handoff = name == self.serve and os.environ.get("PLUS_ATTIC") == "1"
+        if handoff:
+            import attic
+            token = os.urandom(12).hex()
+            env[attic.TAG] = token
+        a = ["docker", "run", "-d", "--init", "--name", name, "--label", LABEL, "--user", ids,
              "--gpus", "all", "--ipc=host", "--network", "host", *rd, "--cap-add", "IPC_LOCK",
              "--ulimit", "memlock=-1:-1", "--log-driver", "json-file", "--log-opt", "max-size=50m",
              "--log-opt", "max-file=2", *mounts, "-w", "/work/src", *key]  # a running container's log: ≤ 2 × 50 MB
@@ -455,6 +461,8 @@ class Ctl:
                           + " ".join(q(x) for x in a))
         if r.returncode:
             qlog.fail("start", f"{self.node(rank)}: docker run failed: {r.stderr.strip()[-300:]}")
+        if handoff and not attic.deliver(self, rank, token, ids):
+            qlog.warn("attic", f"rank {rank}: helper unavailable, check the rank's placement log")
 
     def node_tz(self, rank):
         """the node's local time now as a POSIX TZ string ("KST-9", "<+0530>-5:30"), or "" when it cannot say —

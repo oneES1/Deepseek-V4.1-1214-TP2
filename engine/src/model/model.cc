@@ -114,11 +114,12 @@ void* Engine::dev_alloc(size_t bytes) {
   return p;
 }
 template <class T>
-T* Engine::dev_upload(const std::string& name, size_t expect) {
+T* Engine::dev_upload(const std::string& name, size_t expect, AtticWeights* target) {
   if (!w_->has(name)) qlog::fail("load", "%s: not in the tensor table", name.c_str());
   const auto b = w_->slice(name);
   if (expect && b.size() != expect)
     qlog::fail("load", "%s: %zu bytes on this rank, expected %zu", name.c_str(), b.size(), expect);
+  if (target) return static_cast<T*>(target->put(b.data(), b.size(), cudaMemcpyHostToDevice));
   T* d = static_cast<T*>(dev_alloc(b.size()));
   CUDA_CHECK(cudaMemcpy(d, b.data(), b.size(), cudaMemcpyHostToDevice));
   return d;
@@ -190,7 +191,9 @@ void Engine::load() {
     const std::string& tp = w_->info(L(0) + "ffn.experts.0.w1.trellis").tp;
     split_ = tp.rfind("own:", 0) == 0 ? kMoeEP : kMoeTP;
   }
-  embed_ = dev_upload<bf16>("embed.weight", size_t(kVocab) * kH2);
+  if (c_.attic_fd >= 0 && c_.vision && Vision::present(*w_)) attic_.attach(c_.attic_fd, s_);
+  c_.attic_fd = -1;
+  embed_ = dev_upload<bf16>("embed.weight", size_t(kVocab) * kH2, attic_.active() ? &attic_ : nullptr);
   final_norm_ = dev_upload<bf16>("norm.weight", kH2);
   head_ = load_exl3("head", kHidden, kVocabR);
   mhc_reserve(c_.max_rows);
@@ -425,10 +428,12 @@ Engine::Engine(const EngineCfg& c) : c_(c) {
   mark("activations");
   if (c_.vision && Vision::present(*w_)) {  // the tower's call buffers in the prefill activations (it runs between steps)
     Vision::Init vi;
+    vi.attic = attic_.active() ? &attic_ : nullptr;
     vi.w = w_.get(), vi.s = s_, vi.stage_rows = c_.max_rows;
     vi.donors = {{q_, R * kQR * 2}, {o_, R * kQR * 2}, {ar_, R * kHidden * 4}, {sd_, R * kHidden * 4}};
     vis_ = std::make_unique<Vision>(vi);
   }
+  attic_.finish(c_.rank);
   mark("vision");
   build_program();
   prog_.init(pc_.get(), s_, {});

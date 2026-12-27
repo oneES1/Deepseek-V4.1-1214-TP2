@@ -38,6 +38,8 @@
 
 namespace PLUS_NS {
 
+class AtticWeights;
+
 class Vision {
  public:
   static constexpr int kMaxPatches = vis::kMaxPatches;  // tower rows an image (the processor's largest grid: 9,189)
@@ -45,6 +47,7 @@ class Vision {
   static constexpr int kMlpRows = 4096;                 // rows a pass of the tower MLP (its gate ‖ up buffer)
   struct Init {
     const Weights* w = nullptr;
+    AtticWeights* attic = nullptr;
     cudaStream_t s = nullptr;
     int stage_rows = 0;                              // staging rows (a prefill step's rows)
     std::vector<std::pair<void*, size_t>> donors;    // device memory free between steps (the engine's activations)
@@ -105,9 +108,10 @@ class Vision {
   std::vector<std::pair<std::string, Tap>> taps_v_;
 
   void* own(size_t bytes);
+  Lin store(Lin L, AtticWeights* target);
   const bf16* vec(const Weights& W, const std::string& name, size_t elems);  // a replicated bf16 tensor → device
-  Lin lin_bias(const Weights& W, const std::string& m, int n, int k, int kp);  // <m>.weight [n][k] + <m>.bias [n] → K kp
-  Lin plain(const Weights& W, const std::string& name, int n, int k);
+  Lin lin_bias(const Weights& W, const std::string& m, int n, int k, int kp, AtticWeights* target = nullptr);  // <m>.weight [n][k] + <m>.bias [n] → K kp
+  Lin plain(const Weights& W, const std::string& name, int n, int k, AtticWeights* target);
   void lin(const Lin& L, const bf16* x, bf16* y, int M);  // row passes of ≤ linear.h kMaxRows
   void tap(const std::string& name, const bf16* src, long rows, long cols);
 };

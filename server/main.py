@@ -45,6 +45,14 @@ ap.add_argument("--model", default=f"/models/{names.CKPT}", help="checkpoint fol
 ap.add_argument("--table", default="/work/results/tensor_table.tsv")
 ap.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE", help="override a setting")
 a = ap.parse_args()
+# A per-rank fd, received before any wait for the other rank or for a build. Never mirrored.
+import attic  # noqa: E402
+lease = attic.Lease()
+try:
+    lease.receive()
+except (OSError, RuntimeError, ValueError) as e:
+    lease.close()
+    qlog.warn("attic", f"rank {a.rank}: no lease ({type(e).__name__}), ordinary device allocations")
 try:
     S = settings.load(ROOT, a.set)
 except settings.SettingsError as e:
@@ -282,7 +290,10 @@ def init_engine(eng, rank):
                     max(sv["chunk"], LOGIT_ROWS), LOGIT_ROWS, KV_POOL, DRAFT, os.environ.get(names.env("LINKS"), ""),
                     {**model.init_extra(S), "prefill_8bit": P8, "prefill_attn_fp8": PA8, "fitq_act": FA, "memory_hard_floor_gib": HARD,
                      "memory_rank0_gib": RANK0_GIB if HARD > 0 else 0.0, "memory_dip_gib": DIP_GIB if HARD > 0 else 0.0})
+    if lease.fd >= 0:
+        cfg["extra"]["attic_fd"] = lease.fd
     facts = eng.init(cfg)
+    lease.after_init(facts.get("attic_bytes", 0))
     try:
         iface.check_facts(facts, WORLD)
     except RuntimeError as e:
@@ -296,6 +307,7 @@ def close_engine(eng, who):
     t.daemon = True
     t.start()
     eng.close()
+    lease.close()
     t.cancel()
 
 
