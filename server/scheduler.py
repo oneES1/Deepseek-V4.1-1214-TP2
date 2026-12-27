@@ -512,6 +512,7 @@ class Scheduler:
         # decode.copy_shared (the engine's optional spec_round_copy): copies in rounds of several requests too — the
         # engine's logit rows (each request's copy ≤ them / the round's requests − 1 tokens); 0 = rounds of one only
         self.copy_lr = int(copy_shared) if self.copy else 0
+        self.ssd = None
         self.slots = [Slot(i) for i in range(slots)]
         if self.copy:  # every slot's copy index now (its 4 MiB table): taken at start, not by the slot's first request
             for s in self.slots:
@@ -650,6 +651,15 @@ class Scheduler:
             dst = self._spare(best, cs[best.i], free)  # another conversation's history (_spare)
             if dst is not None:
                 best, src = dst, best
+        # A disk point maps no shared pages. Admit from zero and stage into an idle slot.
+        # Avoid a long NVMe read on a running decode's critical path.
+        point = None
+        if self.ssd and not any(x.state != "prefill" for x in self.running):
+            point = self.ssd.lookup(r, n)
+            if point:
+                n = cont = 0
+                src = k = None
+                best = min(free, key=lambda s: (bool(s.hist), s.used))
         if self.kv is not None:
             ok = self.kv.admit(self, r, best, n, src, k)
             if ok is False and src is not None and src.req is None:  # (no room beside the idle source's caches: its
@@ -664,7 +674,17 @@ class Scheduler:
             if not ok:
                 return ok
         r.cached = 0
-        if cont:
+        if point:
+            self._reset(best)
+            if self.ssd.restore(self.eng, r, best.i, point):
+                r.cached, r.reuse = point["q"], "via SSD"
+                best.hist = list(P[:r.cached])
+                best.media = {i: v for i, v in _media_rows(P).items() if i < r.cached}
+                if best.media:
+                    _media_fed(P.media, r.cached)
+            else:
+                self._reset(best)
+        elif cont:
             r.cached, r.reuse = n, "continued"
         elif src is not None:
             self._reset(best)
@@ -1846,6 +1866,8 @@ class Scheduler:
             r.more_to = 0
             self._settle(r.slot)
         r.slot.req, r.slot.used = None, time.time()
+        if self.ssd and why in ("stop", "length") and not r.cancelled:
+            self.ssd.schedule(r, self.ck_mid)
         dt = time.time() - (r.t_first or time.time())
         tps = (r.n_out - 1) / dt if r.n_out > 1 and dt > 0 else 0.0
         st = self.stats
@@ -1894,6 +1916,8 @@ class Scheduler:
                 # (a request waiting to be placed: retried within PLACE_RETRY_S — the memory watch alone would sleep
                 # kv.poll_s before the next try)
                 tmo = PLACE_RETRY_S if self.waiting else self.kv.poll_s if self.kv is not None else None
+                if block and self.ssd and self.ssd.queue and not self.waiting:
+                    tmo = 0.001
                 if not block and self._held:  # server.prefill_gather_ms: the last pass held its read, nothing ran
                     block, tmo = True, GATHER_POLL_S
                 if block:
@@ -1931,6 +1955,13 @@ class Scheduler:
                 if not got:
                     break
                 self.running.append(self.waiting.pop(0))
+                if self.ssd and self.running[-1].reuse == "via SSD":
+                    self._ck_take(self.running[-1].slot)
+            if self.ssd and self.ssd.queue and not (self.waiting or self.running or self.draining):
+                if self.kv.low:
+                    self.ssd.queue.clear()
+                else:
+                    self.ssd.tick(self.eng)
             pf = [r for r in self.running if r.state == "prefill"]
             held = bool(pf) and self._hold(pf)  # server.prefill_gather_ms: requests on their way join the first read
             # server.decode_rounds: while replies decode, fewer than K passes since the last prompt call → a round only

@@ -294,6 +294,8 @@ def init_engine(eng, rank):
         cfg["extra"]["attic_fd"] = lease.fd
     facts = eng.init(cfg)
     lease.after_init(facts.get("attic_bytes", 0))
+    import ssd_prefix
+    ssd_prefix.attach(eng, rank, digest(), a.model, a.table)
     try:
         iface.check_facts(facts, WORLD)
     except RuntimeError as e:
@@ -433,6 +435,13 @@ sched = Scheduler(m, chat.eos, sv["slots"], sv["context"], sv["chunk"], think_en
                   ck_last=bool(sv["checkpoint_last"]),
                   pack_rows=int(sv["prefill_pack_rows"]), gather_idle_ms=float(sv["prefill_gather_idle_ms"]),
                   decode_rounds=int(sv["decode_rounds"]), prediction=PRED)
+if KV_POOL and sched.ck_n and m.ssd_ready():
+    from ssd_prefix import Tier
+    sched.ssd = Tier(eng.ssd_local)
+    qlog.ok("ssd", f"TP2 prefix store · {len(eng.ssd_local.store.entries)} local points · "
+                   f"{eng.ssd_local.store.cap >> 30} GiB per rank · verify={eng.ssd_local.verify}")
+else:
+    qlog.info("ssd", "disabled (needs both ranks configured and native checkpoints)")
 SERVED = sv["served_name"] or names.SERVED  # the model name in the API (empty setting: plus.toml served)
 GUIDE = None
 if settings.patch_on(eng, "tool_grammar"):  # P808: tool_choice required / named under the call's grammar (grammar.py)

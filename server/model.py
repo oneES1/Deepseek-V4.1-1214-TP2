@@ -235,3 +235,9 @@ THINK_OFF = (("effort none", {"reasoning_effort": "none"}), ("enable_thinking fa
 # first turn's prompt is read again up to the reply's start
 REUSE_SHORT = 1
 ANSWER_FRAME = 0
+
+
+
+def metrics(sched):
+    tier = getattr(sched, "ssd", None)
+    return tier.metrics(names.METRIC) if tier else ""
