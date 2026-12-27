@@ -153,7 +153,7 @@ prefill_gather_idle_ms = 0
 # give theirs back first), else it waits; a longer reply takes more as it goes and ends with finish "length" only when
 # the pool is full (pool_full below). A prompt no pool could hold is refused (400). Without the pool: start refuses
 # slots × context when their caches do not fit in what is left after the weights and workspaces, less memory_free_gib.
-memory_free_gib = 12
+memory_free_gib = 12.0
 kv_pool_gib = 0.0
 output_reserve = 32768
 # A reply that grows past its reservation while the pool is full: "end" = it ends with finish "length"; "preempt" =
@@ -169,7 +169,7 @@ pool_full = "end"
 # its next use (an engine with the optional mem_reclaim call: e.g. its cached step graphs; the same output) and the
 # memory is read again at once; while a node stays below it new requests wait (one [mem] line; /health says "low
 # memory"); running ones go on.
-memory_floor_gib = 4
+memory_floor_gib = 4.0
 # A hard floor below memory_floor_gib (GiB; 0 = none, every engine's default): while a node is below it, new and waiting
 # requests end at once with HTTP 503 (no memory_wait_seconds) and an engine that has the hold captures no new step graphs
 # (its new shapes run eagerly — the same output); running requests go on. Set, it also checks each rank at start, after
