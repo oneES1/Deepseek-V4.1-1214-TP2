@@ -2,6 +2,13 @@
 
 One line per change. The newest heading is the engine's version (shown on the server's banner and at `/version`).
 
+### Fork changes · 2026-12-27
+
+- Added the Responses API with DeepSeek Recipe 0.2.0. The fork Dockerfile produces image tag `dsv41-plus:3d61421a`.
+- Added optional Spark Attic placement for shared BF16 embeddings and 31 vision blocks, with byte-for-byte verification on each rank.
+- Enabled fractional GiB settings for the reserve and admission threshold. The defaults are unchanged.
+- [Dual-Spark deployment log](docs/spark-attic.md) covers the 4 to 5 GiB KV change, Graph budget and validation limits.
+
 ## 1.0.21 — 2026-12-27
 - common: server.slots default 4 → 8 (engines that set their own keep it)
 - image `dsv41-plus:7cf8afc4` (the same Dockerfile, so the same tag; the engine is compiled again at the first start)

@@ -9,6 +9,11 @@
   <img src="https://img.shields.io/badge/license-Apache%202.0-bbbbbb?style=flat-square&labelColor=000000">
 </p>
 
+> **Fork of [Plus 1.0.21](https://github.com/PlusTen-AI/Deepseek-V4.1-1214-TP2/tree/9dd36485dc6173036843af57c6691ca01ac2b165).**
+> This fork adds the Responses API and optional Spark Attic weight placement. See the
+> [dual-Spark deployment log and 5 GiB KV example](docs/spark-attic.md).
+> The performance tables below describe upstream runs. Attic is off by default.
+
 **DeepSeek's DeepSeek-V4.1-Flash-1214 — every expert, its Engram memory, its own drafter and its vision tower —
 computed the way DeepSeek's own code computes it, on two DGX Sparks, at its full 1M-token context.** Nothing dropped,
 nothing approximated: an engine written for this one model, from DeepSeek's reference code, with every kernel built
@@ -34,7 +39,7 @@ for the Spark.
 | four agents at once, total, tok/s | **154.2** | unchanged |
 
 ```sh
-git clone https://github.com/PlusTen-AI/Deepseek-V4.1-1214-TP2.git && cd Deepseek-V4.1-1214-TP2
+git clone https://github.com/oneES1/Deepseek-V4.1-1214-TP2.git && cd Deepseek-V4.1-1214-TP2
 cp serve.local.toml.example serve.local.toml   # the worker, its CX7 address, the pack
 ./start.sh check   # everything start needs, one line each; nothing is changed
 ./start.sh         # finds the cable, builds the image, starts both, waits for /health
@@ -81,7 +86,7 @@ original run with DeepSeek's `inference/model.py`.
   `model-00047-of-00048.safetensors` and `model-00048-of-00048.safetensors`, in a folder `dsv41-orig` beside the pack's
   folder, on both Sparks, on a local NVMe disk. The engine does not start without them.
 - `./start.sh download` fetches the pack and the two shards (sha256 checked) and copies them to the worker.
-- **Uncensored variant** (`ablit/` in the pack's repo): Blackfrost's DERISKED refusal edit (layers 14–39 `attn.wo_b`)
+- **Uncensored variant** (`ablit/` in the pack's repo): Blackfrost's [DERISKED v2 edit](https://huggingface.co/Plus-Ten/DeepSeek-V4.1-Flash-1214-EXL3-2.8bpw/blob/3953ff76ef9b44de9ec3006c05ede2810848dfc4/ablit/README.md) (layers 14–37 `attn.wo_b`)
   re-encoded into this pack — a sidecar shard and its index. `cp -al` the pack folder, copy `ablit/`'s files over
   the copy, point `paths.weights` at it. Refusals are removed: what you generate and how you use it is your own
   responsibility (see `ablit/README.md`).

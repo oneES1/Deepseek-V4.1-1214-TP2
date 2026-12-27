@@ -61,7 +61,7 @@ stop: addressing the cable is a host change for the person.
 ## 3. Clone and configure (on the head)
 
 ```sh
-git clone https://github.com/PlusTen-AI/Deepseek-V4.1-1214-TP2.git && cd Deepseek-V4.1-1214-TP2
+git clone https://github.com/oneES1/Deepseek-V4.1-1214-TP2.git && cd Deepseek-V4.1-1214-TP2
 cp serve.local.toml.example serve.local.toml
 ```
 
